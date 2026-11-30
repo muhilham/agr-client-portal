@@ -253,7 +253,8 @@ export function buildOrderNotificationMessage(payload: OrderNotificationPayload)
   if (shippingCourier === PICKUP_COURIER_CODE || shippingCourier === FREE_COURIER_CODE) {
     lines.push(`💰 <b>Total: ${formatIDR(totalAmount)}</b>`)
   } else if (shippingCourier === MANUAL_COURIER_CODE) {
-    lines.push(`💰 <b>Subtotal: ${formatIDR(totalAmount)}</b>`)
+    // The subtotal is already printed above the shipping line; repeating it
+    // here made the block read "Subtotal / Subtotal / Total".
     lines.push(`💰 <b>Total: ${formatIDR(totalAmount)}</b> (ongkir belum dihitung)`)
   } else if (shippingCost != null) {
     lines.push(`💰 <b>Total: ${formatIDR(totalAmount + shippingCost)}</b>`)

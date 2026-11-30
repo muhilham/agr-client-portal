@@ -97,6 +97,8 @@ describe('buildOrderNotificationMessage — regression guards', () => {
     )
     expect(msg).toContain('Pengiriman: Manual (admin)')
     expect(msg).toContain('(ongkir belum dihitung)')
+    // The subtotal is printed once, above the shipping line.
+    expect(msg.split('Subtotal: Rp 750.000').length - 1).toBe(1)
   })
 
   it('shows Ambil Sendiri for PICKUP and total without shipping', () => {
