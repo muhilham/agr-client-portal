@@ -33,6 +33,9 @@ export type OrderNotificationPayload = {
   items: NotificationItem[]
   totalAmount: number
   shippingCost?: number
+  /** Courier CODE for free/manual/pickup; courier display name for biteship.
+   *  The builder branches on the codes — passing `'Gratis'` / `'Manual
+   *  (admin)'` here silently disables those branches (fixed in #104). */
   shippingCourier?: string
   shippingService?: string
   createdAt: Date
