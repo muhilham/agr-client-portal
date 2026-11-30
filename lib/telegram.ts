@@ -1,5 +1,10 @@
 import { createClient } from '@/lib/supabase/server'
-import { PICKUP_COURIER_CODE, FREE_COURIER_CODE, MANUAL_COURIER_CODE } from '@/lib/shipping'
+import {
+  PICKUP_COURIER_CODE,
+  FREE_COURIER_CODE,
+  MANUAL_COURIER_CODE,
+  type ShippingAddressSnapshot,
+} from '@/lib/shipping'
 
 type NotificationItem = {
   name: string
@@ -10,6 +15,16 @@ type NotificationItem = {
   unitPrice: number
 }
 
+/**
+ * Pickup orders carry no `shipping_address` snapshot (agr-ops migration 029
+ * keeps it NULL on purpose), so the origin location is passed instead. Only
+ * the fields staff read on the message are required.
+ */
+export type PickupLocationSummary = {
+  name: string
+  address?: string | null
+}
+
 export type OrderNotificationPayload = {
   orderId: string
   orderNumber: string
@@ -18,9 +33,19 @@ export type OrderNotificationPayload = {
   items: NotificationItem[]
   totalAmount: number
   shippingCost?: number
+  /** Courier CODE for free/manual/pickup; courier display name for biteship.
+   *  The builder branches on the codes — passing `'Gratis'` / `'Manual
+   *  (admin)'` here silently disables those branches (fixed in #104). */
   shippingCourier?: string
   shippingService?: string
   createdAt: Date
+  /** The exact snapshot written to `orders.shipping_address` — never text
+   *  typed by the browser (createOrder passes the resolved value). */
+  shippingAddress?: ShippingAddressSnapshot | null
+  /** Provided for pickup orders only; presence is what selects the
+   *  "Ambil Sendiri" block, so the builder never has to infer the method
+   *  from a courier label. */
+  pickupLocation?: PickupLocationSummary | null
 }
 
 function formatIDR(amount: number): string {
@@ -99,6 +124,89 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/** Ops dashboard origin. Server-only: nothing client-side needs it, so it is
+ *  deliberately not `NEXT_PUBLIC_*`. */
+const DEFAULT_OPS_BASE_URL = 'https://ops.agroastery.com'
+
+/**
+ * One-tap deep link into the agr-ops order detail page. The route resolves by
+ * order UUID (`/dashboard/orders/[id]`) and the ops middleware bounces a
+ * logged-out tap to `/login?next=<path>`, so the link is safe in the group.
+ *
+ * Returns null when there is no order id: a link to `/dashboard/orders/`
+ * would silently land on the orders list instead of an order.
+ */
+export function buildOpsOrderUrl(
+  orderId: string | null | undefined,
+  baseUrl: string | null | undefined = process.env.OPS_BASE_URL
+): string | null {
+  const id = (orderId ?? '').trim()
+  if (!id) return null
+  const base = (baseUrl ?? '').trim() || DEFAULT_OPS_BASE_URL
+  return `${base.replace(/\/+$/, '')}/dashboard/orders/${encodeURIComponent(id)}`
+}
+
+/**
+ * Snapshot fields are free-form (addresses come back as long geocoded
+ * strings). Collapse embedded newlines/tabs and space runs so a multi-line
+ * address can never break the message layout.
+ */
+function cleanText(value: string | null | undefined): string {
+  return (value ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim()
+}
+
+/**
+ * Address block for the new-order message.
+ *
+ * Source law: only the server-resolved snapshot (`orders.shipping_address`,
+ * the same object handed to `create_order_and_items`) or the pickup origin
+ * from `getPickupLocation()`. Never client-supplied text.
+ *
+ * Returns [] when neither is available (legacy/manual order without an
+ * address), so the rest of the message keeps its shape.
+ */
+function buildLocationLines(payload: OrderNotificationPayload): string[] {
+  const pickupName = cleanText(payload.pickupLocation?.name)
+  if (pickupName) {
+    const pickupAddress = cleanText(payload.pickupLocation?.address)
+    return [
+      `📦 <b>Ambil Sendiri:</b> ${escapeHtml(pickupName)}`,
+      ...(pickupAddress ? [`📍 ${escapeHtml(pickupAddress)}`] : []),
+    ]
+  }
+
+  const address = payload.shippingAddress
+  if (!address) return []
+
+  const recipient =
+    cleanText(address.recipient_name) || cleanText(address.label) || cleanText(payload.clientName)
+  const phone = cleanText(address.phone)
+  const addressLine = cleanText(address.address_line)
+  const postalCode = cleanText(address.postal_code)
+  const label = cleanText(address.label)
+  // Live snapshots often repeat the recipient as the branch label ("KERTAS
+  // KERJA"); only a label that adds information is worth a prefix.
+  const branch = label && label.toLowerCase() !== recipient.toLowerCase() ? label : ''
+
+  if (!recipient && !phone && !addressLine && !postalCode && !branch) return []
+
+  // Live address lines already end with the postal code ("… Jawa Tengah
+  // 50123"), so appending it blindly would print it twice.
+  let detail = addressLine
+  if (postalCode && !detail.includes(postalCode)) {
+    detail = detail ? `${detail}, ${postalCode}` : postalCode
+  }
+  const body = branch ? (detail ? `${branch} — ${detail}` : branch) : detail
+
+  const header = recipient
+    ? `📦 <b>Kirim ke:</b> ${escapeHtml(recipient)}${phone ? ` · ${escapeHtml(phone)}` : ''}`
+    : phone
+      ? `📦 <b>Kirim ke:</b> ${escapeHtml(phone)}`
+      : ''
+
+  return [...(header ? [header] : []), ...(body ? [`📍 ${escapeHtml(body)}`] : [])]
+}
+
 // Pure message builder — exported for unit testing (lib/telegram.test.ts).
 export function buildOrderNotificationMessage(payload: OrderNotificationPayload): string {
   const { orderNumber, clientName, companyName, items, totalAmount, shippingCost, shippingCourier, shippingService, createdAt } = payload
@@ -115,6 +223,8 @@ export function buildOrderNotificationMessage(payload: OrderNotificationPayload)
     ? `👤 <b>Klien:</b> ${escapeHtml(clientName)}`
     : `👤 <b>Klien:</b> ${escapeHtml(company)} (${escapeHtml(clientName)})`
 
+  const locationLines = buildLocationLines(payload)
+
   const lines = [
     `🛒 <b>Pesanan Baru — ${escapeHtml(orderNumber)}</b>`,
     ``,
@@ -124,12 +234,15 @@ export function buildOrderNotificationMessage(payload: OrderNotificationPayload)
     `<b>Item:</b>`,
     itemLines,
     ``,
+    ...(locationLines.length > 0 ? [...locationLines, ``] : []),
     `💰 <b>Subtotal: ${formatIDR(totalAmount)}</b>`,
   ]
 
   // Shipping line — always show method, conditionally show cost
   if (shippingCourier === PICKUP_COURIER_CODE) {
-    lines.push(`📦 <b>Ambil Sendiri</b>`)
+    // The "Ambil Sendiri" block above already names the location; keep a bare
+    // marker only when the origin lookup gave us nothing to show.
+    if (locationLines.length === 0) lines.push(`📦 <b>Ambil Sendiri</b>`)
   } else if (shippingCourier === FREE_COURIER_CODE) {
     lines.push(`🚚 <b>Pengiriman: Gratis</b>`)
   } else if (shippingCourier === MANUAL_COURIER_CODE) {
@@ -143,12 +256,20 @@ export function buildOrderNotificationMessage(payload: OrderNotificationPayload)
   if (shippingCourier === PICKUP_COURIER_CODE || shippingCourier === FREE_COURIER_CODE) {
     lines.push(`💰 <b>Total: ${formatIDR(totalAmount)}</b>`)
   } else if (shippingCourier === MANUAL_COURIER_CODE) {
-    lines.push(`💰 <b>Subtotal: ${formatIDR(totalAmount)}</b>`)
+    // The subtotal is already printed above the shipping line; repeating it
+    // here made the block read "Subtotal / Subtotal / Total".
     lines.push(`💰 <b>Total: ${formatIDR(totalAmount)}</b> (ongkir belum dihitung)`)
   } else if (shippingCost != null) {
     lines.push(`💰 <b>Total: ${formatIDR(totalAmount + shippingCost)}</b>`)
   } else {
     lines.push(`💰 <b>Total: ${formatIDR(totalAmount)}</b>`)
+  }
+
+  // Staff deep link, kept as a plain URL (forwardable / searchable) in
+  // addition to the inline button added by sendOrderNotification.
+  const opsUrl = buildOpsOrderUrl(payload.orderId)
+  if (opsUrl) {
+    lines.push(`🔗 <b>Buka di agr-ops:</b> ${opsUrl}`)
   }
 
   return lines.join('\n')
@@ -158,6 +279,7 @@ export async function sendOrderNotification(payload: OrderNotificationPayload): 
   const { orderId, orderNumber } = payload
   try {
     const message = buildOrderNotificationMessage(payload)
+    const opsUrl = buildOpsOrderUrl(orderId)
 
     const botToken = process.env.TELEGRAM_BOT_TOKEN
     const groupId = process.env.TELEGRAM_ORDER_GROUP_ID
@@ -194,6 +316,14 @@ export async function sendOrderNotification(payload: OrderNotificationPayload): 
             text: message,
             parse_mode: 'HTML',
             ...(threadId ? { message_thread_id: threadId } : {}),
+            // One tap on mobile; the plain URL in the text stays for
+            // forwarding and search. Skipped when there is no order id.
+            ...(opsUrl
+              ? { reply_markup: { inline_keyboard: [[{ text: '🔗 Buka di agr-ops', url: opsUrl }]] } }
+              : {}),
+            // The link points at the ops dashboard, where a logged-out tap
+            // renders the login page — a big unusable preview card.
+            link_preview_options: { is_disabled: true },
           }),
         }
       )

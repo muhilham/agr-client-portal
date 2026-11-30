@@ -65,6 +65,7 @@ export async function createOrder(input: unknown): Promise<CreateOrderResult> {
   let notifShippingCourier: string | undefined
   let notifShippingService: string | undefined
   let shippingAddress: ShippingAddressSnapshot | null = null
+  let notifPickupLocation: { name: string; address: string } | null = null
 
   if (parsed.data.fulfillmentMethod === 'PICKUP') {
     const itemsResult = await validateCartItems(client.id, parsed.data.items)
@@ -83,6 +84,9 @@ export async function createOrder(input: unknown): Promise<CreateOrderResult> {
     dbShippingEtd = null
     notifShippingCourier = PICKUP_COURIER_CODE
     notifShippingService = undefined
+    // Pickup orders snapshot no shipping_address (agr-ops 029); the origin is
+    // the only "where" staff can act on, so it travels with the notification.
+    notifPickupLocation = { name: location.name, address: location.address }
   } else {
     // SHIPPING branch
     const shippingSelection = parsed.data.shippingSelection
@@ -137,7 +141,7 @@ export async function createOrder(input: unknown): Promise<CreateOrderResult> {
       dbShippingCourier = FREE_COURIER_CODE
       dbShippingService = null
       dbShippingEtd = null
-      notifShippingCourier = 'Gratis'
+      notifShippingCourier = FREE_COURIER_CODE
       notifShippingService = undefined
       shippingAddress = ctx.address
 
@@ -156,7 +160,7 @@ export async function createOrder(input: unknown): Promise<CreateOrderResult> {
       dbShippingCourier = MANUAL_COURIER_CODE
       dbShippingService = null
       dbShippingEtd = null
-      notifShippingCourier = 'Manual (admin)'
+      notifShippingCourier = MANUAL_COURIER_CODE
       notifShippingService = undefined
       shippingAddress = addressToDisplay(addressSelection.address)
 
@@ -263,6 +267,8 @@ export async function createOrder(input: unknown): Promise<CreateOrderResult> {
       shippingCost: dbShippingCost ?? undefined,
       shippingCourier: notifShippingCourier,
       shippingService: notifShippingService,
+      shippingAddress,
+      pickupLocation: notifPickupLocation,
       createdAt: new Date(),
     })
   } catch (err) {
