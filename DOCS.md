@@ -59,6 +59,7 @@ Orders are handled via Next.js Server Actions:
     *   `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`: Supabase connection.
     *   `TELEGRAM_BOT_TOKEN` / `TELEGRAM_ORDER_GROUP_ID`: Notification routing.
     *   `NEXT_PUBLIC_SITE_URL`: Base URL for auth redirects.
+    *   `OPS_BASE_URL` (optional): agr-ops origin for the "Buka di agr-ops" deep link in new-order notifications. Defaults to `https://ops.agroastery.com`. Server-only — do not prefix with `NEXT_PUBLIC_`.
 
 ## 🧪 Testing
 
