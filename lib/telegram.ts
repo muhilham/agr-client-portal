@@ -188,7 +188,7 @@ function buildLocationLines(payload: OrderNotificationPayload): string[] {
   if (!recipient && !phone && !addressLine && !postalCode && !branch) return []
 
   // Live address lines already end with the postal code ("… Jawa Tengah
-  // 52124"), so appending it blindly would print it twice.
+  // 50123"), so appending it blindly would print it twice.
   let detail = addressLine
   if (postalCode && !detail.includes(postalCode)) {
     detail = detail ? `${detail}, ${postalCode}` : postalCode

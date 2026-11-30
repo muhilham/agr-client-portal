@@ -152,15 +152,16 @@ describe('buildOrderNotificationMessage — variant size lines (#90)', () => {
   })
 })
 
+// Fabricated fixture: this repo is public, so never paste a live snapshot.
 const ADDRESS_SNAPSHOT = {
-  id: 'eda8a193-cde9-4fd6-9c89-a3a9dfc92d4a',
-  label: 'KERTAS KERJA',
-  recipient_name: 'KERTAS KERJA',
-  phone: '0858-7648-8164',
-  address_line: 'Jl. R.A. Kartini, Panggung, Kec. Tegal Tim., Kota Tegal, Jawa Tengah 52124',
-  postal_code: '52124',
-  latitude: -6.8725534,
-  longitude: 109.1406683,
+  id: 'addr-0001',
+  label: 'CABANG PUSAT',
+  recipient_name: 'CABANG PUSAT',
+  phone: '0812-0000-0000',
+  address_line: 'Jl. Contoh No.1, Kec. Contoh, Kota Contoh, Jawa Tengah 50123',
+  postal_code: '50123',
+  latitude: -6.9,
+  longitude: 110.4,
 }
 
 describe('buildOrderNotificationMessage — shipping address block (#104)', () => {
@@ -168,43 +169,43 @@ describe('buildOrderNotificationMessage — shipping address block (#104)', () =
     const msg = buildOrderNotificationMessage(
       basePayload({ shippingAddress: ADDRESS_SNAPSHOT })
     )
-    expect(msg).toContain('📦 <b>Kirim ke:</b> KERTAS KERJA · 0858-7648-8164')
-    expect(msg).toContain('📍 Jl. R.A. Kartini, Panggung, Kec. Tegal Tim., Kota Tegal, Jawa Tengah 52124')
+    expect(msg).toContain('📦 <b>Kirim ke:</b> CABANG PUSAT · 0812-0000-0000')
+    expect(msg).toContain('📍 Jl. Contoh No.1, Kec. Contoh, Kota Contoh, Jawa Tengah 50123')
   })
 
   it('does not print the postal code twice when the address line already ends with it', () => {
     const msg = buildOrderNotificationMessage(
       basePayload({ shippingAddress: ADDRESS_SNAPSHOT })
     )
-    expect(msg.split('52124').length - 1).toBe(1)
+    expect(msg.split('50123').length - 1).toBe(1)
   })
 
   it('appends the postal code when the address line lacks it', () => {
     const msg = buildOrderNotificationMessage(
       basePayload({
-        shippingAddress: { ...ADDRESS_SNAPSHOT, address_line: 'Jl. Supriyadi No.3, Slawi', postal_code: '52414' },
+        shippingAddress: { ...ADDRESS_SNAPSHOT, address_line: 'Jl. Melati No.3, Kota Contoh', postal_code: '50124' },
       })
     )
-    expect(msg).toContain('📍 Jl. Supriyadi No.3, Slawi, 52414')
+    expect(msg).toContain('📍 Jl. Melati No.3, Kota Contoh, 50124')
   })
 
   it('prints the branch label only when it adds information', () => {
     const sameLabel = buildOrderNotificationMessage(
       basePayload({ shippingAddress: ADDRESS_SNAPSHOT })
     )
-    expect(sameLabel).toContain('📍 Jl. R.A. Kartini')
+    expect(sameLabel).toContain('📍 Jl. Contoh No.1')
 
     const distinctLabel = buildOrderNotificationMessage(
-      basePayload({ shippingAddress: { ...ADDRESS_SNAPSHOT, label: 'CAFE' } })
+      basePayload({ shippingAddress: { ...ADDRESS_SNAPSHOT, label: 'GUDANG' } })
     )
-    expect(distinctLabel).toContain('📍 CAFE — Jl. R.A. Kartini')
+    expect(distinctLabel).toContain('📍 GUDANG — Jl. Contoh No.1')
   })
 
   it('drops the phone suffix when the snapshot has no phone', () => {
     const msg = buildOrderNotificationMessage(
       basePayload({ shippingAddress: { ...ADDRESS_SNAPSHOT, phone: null } })
     )
-    expect(msg).toContain('📦 <b>Kirim ke:</b> KERTAS KERJA\n')
+    expect(msg).toContain('📦 <b>Kirim ke:</b> CABANG PUSAT\n')
     expect(msg).not.toContain(' · \n')
   })
 
@@ -212,7 +213,7 @@ describe('buildOrderNotificationMessage — shipping address block (#104)', () =
     const byLabel = buildOrderNotificationMessage(
       basePayload({ shippingAddress: { ...ADDRESS_SNAPSHOT, recipient_name: '' } })
     )
-    expect(byLabel).toContain('📦 <b>Kirim ke:</b> KERTAS KERJA')
+    expect(byLabel).toContain('📦 <b>Kirim ke:</b> CABANG PUSAT')
 
     const byClient = buildOrderNotificationMessage(
       basePayload({
