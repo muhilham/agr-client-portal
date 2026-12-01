@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.19.0](https://github.com/muhilham/agr-client-portal/compare/v0.18.0...v0.19.0) (2026-11-30)
+
+
+### Features
+
+* **notifications:** shipping address + agr-ops link in new-order alert ([5c846a1](https://github.com/muhilham/agr-client-portal/commit/5c846a1eed46b867389263d80d52083f7da8ce0d))
+
+
+### Bug Fixes
+
+* **notifications:** stop printing subtotal twice on manual orders ([3d59fff](https://github.com/muhilham/agr-client-portal/commit/3d59fff38424cdbd07133b605cf477ca5e2d4d79))
+
+
+### Tests
+
+* **notifications:** use fabricated address fixtures, not live customer data ([75de349](https://github.com/muhilham/agr-client-portal/commit/75de34953eeaa5c3c30ab8df51389e7b48fd6aa5))
+
 ## [0.18.0](https://github.com/muhilham/agr-client-portal/compare/v0.17.0...v0.18.0) (2026-11-27)
 
 
