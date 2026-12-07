@@ -5,12 +5,20 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { CatalogProduct } from '@/lib/catalog'
 import { linesOf } from '@/lib/variantResolver'
+import { deriveCart, type CartItem } from '@/lib/cart'
+import {
+  LEGACY_CART_KEY,
+  persistCart,
+  readStoredQuantities,
+} from '@/lib/cartStorage'
 import { trackReorderFromReminder } from '@/lib/analytics/gtag'
 import { stripSrcParamFromUrl } from '@/lib/analytics/reminder-src'
 import ProductCard from './ProductCard'
 import StickyCart from './StickyCart'
 import { formatIDR } from '@/lib/payment'
 import LogoutButton from './LogoutButton'
+
+export type { CartItem }
 
 type ReorderItem = {
   product_name: string
@@ -47,18 +55,6 @@ function reorderReducer(state: ReorderState, action: ReorderAction): ReorderStat
     default:
       return state
   }
-}
-
-export type CartItem = {
-  productId: string
-  productName: string
-  unitPrice: number
-  quantity: number
-  minQty: number
-  unit: string
-  /** #90: concrete variant line bound to the cart row; null = flat row. */
-  variantId?: string | null
-  variantLabel?: string | null
 }
 
 type Client = {
@@ -102,11 +98,49 @@ export default function CatalogView({ client, email, catalog, reorderOrderId, fr
   // even if the pre-fill effect re-runs (e.g. catalog reference changes).
   const reminderTrackedForRef = useRef<string | null>(null)
 
+  // #107: gates the persist effect — writing `{}` before the mount restore has
+  // read storage would wipe the saved cart. State (not a ref) so the persist
+  // effect never runs in the same commit as the pre-restore `quantities={}`;
+  // flips true once the restore decision completes (including the
+  // reorder-skip path).
+  const [cartHydrated, setCartHydrated] = useState(false)
+
   // src=reminder is attribution-only: once SSR has read it, remove it from the
   // address bar so shared/bookmarked links don't carry stale attribution.
   useEffect(() => {
     if (fromReminder) stripSrcParamFromUrl()
   }, [fromReminder])
+
+  // #107: restore the in-progress cart on mount (effect, not a useState
+  // initializer — the server HTML renders an empty cart, so reading storage
+  // during the first render would cause a hydration mismatch). Declared before
+  // the reorder effect so its pre-paint read never resolves after the async
+  // reorder fetch and clobbers the pre-fill.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    // One-time migration: drop the legacy unscoped key so old snapshots
+    // don't linger next to the client-scoped ones.
+    try {
+      window.sessionStorage.removeItem(LEGACY_CART_KEY)
+    } catch {
+      // best-effort
+    }
+    const clientId = client.id
+    // Reorder pre-fill is explicit user intent and REPLACES the cart —
+    // skip the restore entirely so it can't win the race against the
+    // async reorder fetch.
+    const skipRestore = Boolean(reorderOrderId)
+    // Applied in a microtask (not synchronously in the effect body): the
+    // persist effect is gated on cartHydrated, so no write can precede the
+    // read; the microtask flushes before paint, so users never see the gap.
+    void Promise.resolve().then(() => {
+      const restored = skipRestore ? null : readStoredQuantities(window.sessionStorage, clientId)
+      if (restored && Object.keys(restored).length > 0) {
+        setQuantities(restored)
+      }
+      setCartHydrated(true)
+    })
+  }, [client.id, reorderOrderId])
 
   // Handle reorder from history — reset when reorderOrderId changes
   useEffect(() => {
@@ -186,20 +220,20 @@ export default function CatalogView({ client, email, catalog, reorderOrderId, fr
 
   // #90: the cart holds ORDER LINES, not products — a variant-mode product
   // can contribute several rows (1kg × 5 and 200g × 10 side by side).
-  const cart: CartItem[] = catalog.flatMap((p) =>
-    linesOf(p)
-      .filter((l) => (quantities[l.lineId] ?? 0) >= l.minQty)
-      .map((l) => ({
-        productId: p.id,
-        productName: p.name,
-        unitPrice: l.effectivePrice,
-        quantity: quantities[l.lineId],
-        minQty: l.minQty,
-        unit: p.unit,
-        variantId: p.variants.length > 0 ? l.variantId : null,
-        variantLabel: p.variants.length > 0 ? l.label : null,
-      }))
-  )
+  // deriveCart is also what the persist effect writes, so the stored snapshot
+  // always equals exactly what the catalog renders (catalog/review parity).
+  const cart: CartItem[] = deriveCart(catalog, quantities)
+
+  // #107: persist continuously (both client-scoped keys) so navigating away —
+  // back from review, reload, Riwayat/Kredit, OAuth round-trips — never loses
+  // the in-progress cart, and the review page always reads a FRESH snapshot.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    // Clobber guard: the first mount commit runs with quantities={} before
+    // the restore effect's state lands; writing then would wipe the saved cart.
+    if (!cartHydrated) return
+    persistCart(window.sessionStorage, client.id, quantities, deriveCart(catalog, quantities))
+  }, [quantities, catalog, client.id, cartHydrated])
 
   const greeting = getGreeting()
 
@@ -248,7 +282,10 @@ export default function CatalogView({ client, email, catalog, reorderOrderId, fr
 
           {/* Reorder success confirmation */}
           {!reorderState.isReorderLoading && reorderState.reorderSuccessCount > 0 && (
-            <div className="rounded-xl border border-green-500/50 bg-green-500/10 px-5 py-3 text-sm text-green-400 flex items-center gap-3">
+            <div
+              className="rounded-xl border border-green-500/50 bg-green-500/10 px-5 py-3 text-sm text-green-400 flex items-center gap-3"
+              data-testid="reorder-success-toast"
+            >
               <span>✓</span>
               {reorderState.reorderSuccessCount} item dari pesanan sebelumnya telah ditambahkan ke keranjang.
             </div>

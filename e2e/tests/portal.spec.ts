@@ -233,6 +233,10 @@ test.describe('Order review → submission (CP-03 → CP-04)', () => {
 
     await page.getByTestId('back-to-catalog-button').click()
     await expect(page).toHaveURL('/portal')
+
+    // #107: the returned catalog must still show the in-progress cart
+    await expect(page.getByTestId('sticky-cart')).toBeVisible()
+    await expect(page.getByTestId('sticky-cart')).toContainText('1 item dipilih')
   })
 
   test('submitting order redirects to confirmation with order number', async ({ page }) => {
