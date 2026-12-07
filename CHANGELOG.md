@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.1](https://github.com/muhilham/agr-client-portal/compare/v0.19.0...v0.19.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ci:** rewrite lockfile tarball URLs to npmjs.org registry ([a802664](https://github.com/muhilham/agr-client-portal/commit/a802664c57c2d15bafe3cfe8f25cd72f5349344c)), closes [#107](https://github.com/muhilham/agr-client-portal/issues/107)
+* **portal:** persist cart across catalog/review navigation ([#107](https://github.com/muhilham/agr-client-portal/issues/107)) ([6775fe8](https://github.com/muhilham/agr-client-portal/commit/6775fe8a8736573f98315be87b722b7a642de3f3))
+
 ## [0.19.0](https://github.com/muhilham/agr-client-portal/compare/v0.18.0...v0.19.0) (2026-11-30)
 
 
