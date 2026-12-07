@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { CartItem } from './CatalogView'
+import { CartItem } from '@/lib/cart'
 
 type Props = {
   cart: CartItem[]
@@ -16,7 +16,8 @@ export default function StickyCart({ cart }: Props) {
   if (cart.length === 0) return null
 
   const handleReview = () => {
-    sessionStorage.setItem('cart', JSON.stringify(cart))
+    // #107: no write here anymore — CatalogView persists the cart
+    // continuously, so the snapshot is already fresh at this point.
     router.push('/portal/order/review')
   }
 

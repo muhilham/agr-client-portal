@@ -6,7 +6,9 @@ import Link from 'next/link'
 import { createOrder } from '../_actions/createOrder'
 import { getShippingRates } from '../_actions/getShippingRates'
 import { getPickupInfo } from '../_actions/getPickupInfo'
-import { CartItem } from '../../_components/CatalogView'
+import { getCartClientId } from '../_actions/getCartClientId'
+import { clearCartStorage, readStoredCart } from '@/lib/cartStorage'
+import { CartItem } from '@/lib/cart'
 import AddressCard, { AddressCardEmpty } from './_components/AddressCard'
 import AddressPicker from './_components/AddressPicker'
 import CourierPicker from './_components/CourierPicker'
@@ -136,20 +138,41 @@ async function loadPickupInfo(
 
 export default function OrderReviewPage() {
   const router = useRouter()
-  const [cart] = useState<CartItem[]>(() => {
-    if (typeof window === 'undefined') return []
-    const stored = sessionStorage.getItem('cart')
-    if (!stored) return []
-    try {
-      return JSON.parse(stored)
-    } catch {
-      return []
+  // #107: the snapshot key is client-scoped, so the read waits on clientId
+  // resolution (one lightweight auth-gated server-action round-trip). Cart
+  // starts empty; `cartLoaded` gates the empty-cart redirect so the page can
+  // never bounce the user to /portal before the snapshot arrives.
+  const [cart, setCart] = useState<CartItem[]>([])
+  const [cartLoaded, setCartLoaded] = useState(false)
+  const clientIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getCartClientId()
+      .then((clientId) => {
+        if (cancelled) return
+        clientIdRef.current = clientId
+        setCart(clientId ? readStoredCart(window.sessionStorage, clientId) : [])
+        setCartLoaded(true)
+      })
+      .catch(() => {
+        if (cancelled) return
+        // Resolution failure behaves like an empty cart → redirect to catalog.
+        setCart([])
+        setCartLoaded(true)
+      })
+    return () => {
+      cancelled = true
     }
-  })
+  }, [])
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [cartToken] = useState(() => (typeof crypto !== 'undefined' ? crypto.randomUUID() : ''))
+  const [cartToken] = useState(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : ''
+  )
   const [fulfillmentMethod, setFulfillmentMethod] = useState<FulfillmentMethod>('SHIPPING')
   const [ratesState, setRatesState] = useState<RatesState>({ kind: 'loading' })
   const [selectedRate, setSelectedRate] = useState<RateOption | null>(null)
@@ -162,6 +185,10 @@ export default function OrderReviewPage() {
   const requestIdRef = useRef(0)
 
   useEffect(() => {
+    // #107: don't evaluate the empty-cart redirect (or the rates flow) until
+    // the scoped snapshot read has settled — cart is legitimately [] while
+    // getCartClientId is in flight.
+    if (!cartLoaded) return
     if (cart.length === 0) {
       router.replace('/portal')
       return
@@ -178,7 +205,7 @@ export default function OrderReviewPage() {
       const myRequestId = ++requestIdRef.current
       loadPickupInfo(cart, setPickupState, requestIdRef, myRequestId)
     }
-  }, [router, cart, fulfillmentMethod, selectedAddressId])
+  }, [cartLoaded, router, cart, fulfillmentMethod, selectedAddressId])
 
   // #101: what the picker shows as checked — an explicit pick, else the address
   // the server resolved (staff default). Kept separate from `selectedAddressId`
@@ -283,7 +310,11 @@ export default function OrderReviewPage() {
       return
     }
 
-    sessionStorage.removeItem('cart')
+    // #107: clear BOTH client-scoped keys (and the legacy one) so a fresh
+    // order starts empty — CatalogView's restore must not resurrect the cart.
+    if (clientIdRef.current) {
+      clearCartStorage(window.sessionStorage, clientIdRef.current)
+    }
     // Idempotent replay: if we got a cached result, still navigate to confirmation
     router.push(
       `/portal/order/confirmation?id=${result.id}&orderNumber=${encodeURIComponent(result.order_number)}&grandTotal=${grandTotal}`
