@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.2](https://github.com/muhilham/agr-client-portal/compare/v0.19.1...v0.19.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** sync pnpm-lock.yaml with test devDependencies ([a84c2e5](https://github.com/muhilham/agr-client-portal/commit/a84c2e555c4772cd9ccb356b506e728aaaa5012f))
+
 ## [0.19.1](https://github.com/muhilham/agr-client-portal/compare/v0.19.0...v0.19.1) (2026-12-07)
 
 
