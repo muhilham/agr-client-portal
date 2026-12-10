@@ -1,6 +1,7 @@
 // #107 — client-scoped sessionStorage keys for the in-progress cart.
 //
-// Two keys per client, both written continuously by CatalogView:
+// Two keys per client — written continuously by CatalogView, pruned
+// line-by-line by the review page (#112):
 //   cart-quantities:<clientId> → Record<lineId, qty>  (durable source of truth;
 //     re-derived against the live catalog on restore, so stale unitPrice/minQty
 //     from old cliff rules self-heal)
@@ -12,6 +13,7 @@
 // 'cart' key is removed on catalog mount (migration) and on logout.
 
 import type { CartItem } from './cart'
+import { lineIdOf } from './variantResolver'
 
 export const LEGACY_CART_KEY = 'cart'
 export const QUANTITIES_PREFIX = 'cart-quantities:'
@@ -130,6 +132,25 @@ export function persistCart(
     // Quota / private-mode write failure: the in-memory cart keeps working,
     // persistence simply resumes on the next change. Never break ordering.
   }
+}
+
+/** #112: delete ONE order line (review page "Hapus"). Writes BOTH scoped keys
+ *  so the row cannot resurrect when the client returns to the catalog — the
+ *  quantities map is the durable source of truth, the snapshot must agree.
+ *  Line identity goes through lineIdOf (cart/schema/UI/reorder spine):
+ *  deleting a variant line must never touch the flat line of the same product. */
+export function removeStoredCartLine(
+  storage: StorageLike,
+  clientId: string,
+  lineId: string
+): CartItem[] {
+  const quantities = readStoredQuantities(storage, clientId)
+  delete quantities[lineId]
+  const remaining = readStoredCart(storage, clientId).filter(
+    (i) => lineIdOf(i.productId, i.variantId ?? null) !== lineId
+  )
+  persistCart(storage, clientId, quantities, remaining)
+  return remaining
 }
 
 /** Remove this client's cart keys (plus the legacy key). Order success, or

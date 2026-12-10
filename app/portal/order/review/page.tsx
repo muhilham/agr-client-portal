@@ -7,7 +7,8 @@ import { createOrder } from '../_actions/createOrder'
 import { getShippingRates } from '../_actions/getShippingRates'
 import { getPickupInfo } from '../_actions/getPickupInfo'
 import { getCartClientId } from '../_actions/getCartClientId'
-import { clearCartStorage, readStoredCart } from '@/lib/cartStorage'
+import { clearCartStorage, readStoredCart, removeStoredCartLine } from '@/lib/cartStorage'
+import { lineIdOf } from '@/lib/variantResolver'
 import { CartItem } from '@/lib/cart'
 import AddressCard, { AddressCardEmpty } from './_components/AddressCard'
 import AddressPicker from './_components/AddressPicker'
@@ -112,6 +113,29 @@ async function loadShippingRates(
   }
 }
 
+// #112: the idempotency token binds ONE cart shape in lib/idempotency.ts
+// (cartToken → cached order). Mint a fresh one on mount and rotate it
+// whenever a line is removed, so the token never outlives the cart shape it
+// was minted for. crypto.randomUUID needs a secure context; where it's
+// missing, fall back to a uuid-shaped getRandomValues token — still unique
+// per mint, and schema-valid. Environments with no crypto at all yield
+// undefined and the token is OMITTED from the payload: the server schema
+// (z.string().uuid().optional()) accepts that as "no idempotency", whereas
+// '' would be rejected and every submission would fail INVALID_INPUT.
+function mintCartToken(): string | undefined {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const b = crypto.getRandomValues(new Uint8Array(16))
+    b[6] = (b[6] & 0x0f) | 0x40 // version 4
+    b[8] = (b[8] & 0x3f) | 0x80 // variant 10xx
+    const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+  }
+  return undefined
+}
+
 async function loadPickupInfo(
   items: CartItem[],
   setPickupState: React.Dispatch<React.SetStateAction<PickupState>>,
@@ -145,6 +169,10 @@ export default function OrderReviewPage() {
   const [cart, setCart] = useState<CartItem[]>([])
   const [cartLoaded, setCartLoaded] = useState(false)
   const clientIdRef = useRef<string | null>(null)
+  // #112: focus target after a row unmounts (WCAG 2.4.3 — keyboard focus must
+  // not silently drop to <body> when the activated element is removed).
+  const itemsCardRef = useRef<HTMLDivElement | null>(null)
+  const [removalNotice, setRemovalNotice] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -168,11 +196,7 @@ export default function OrderReviewPage() {
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [cartToken] = useState(() =>
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : ''
-  )
+  const [cartToken, setCartToken] = useState(mintCartToken)
   const [fulfillmentMethod, setFulfillmentMethod] = useState<FulfillmentMethod>('SHIPPING')
   const [ratesState, setRatesState] = useState<RatesState>({ kind: 'loading' })
   const [selectedRate, setSelectedRate] = useState<RateOption | null>(null)
@@ -222,6 +246,46 @@ export default function OrderReviewPage() {
   const handleAddressChange = (addressId: string) => {
     if (addressId === effectiveAddressId) return
     setSelectedAddressId(addressId)
+  }
+
+  // #112: drop one line from the in-memory cart AND from sessionStorage
+  // (both scoped keys — otherwise CatalogView's restore from
+  // `cart-quantities:` resurrects the row on "← Kembali ke Katalog").
+  // Everything downstream is free via the existing cart effect: a new
+  // ratesKey signature bypasses the 1500ms throttle → re-quote + selectedRate
+  // AND isManual reset; subtotal/total recompute from `cart`; removing the
+  // last line trips the empty-cart redirect to /portal. The idempotency token
+  // rotates because the cart shape it guards has changed.
+  const handleRemoveItem = (item: CartItem) => {
+    const lineId = lineIdOf(item.productId, item.variantId ?? null)
+    if (clientIdRef.current) {
+      removeStoredCartLine(window.sessionStorage, clientIdRef.current, lineId)
+    }
+    // Functional update keeps the state write correct even for a future
+    // programmatic batch caller; the count below reads `cart` directly, which
+    // is exact for today's flow — removals arrive as discrete click events,
+    // and React flushes each discrete event before dispatching the next.
+    setCart((prev) => prev.filter((i) => lineIdOf(i.productId, i.variantId ?? null) !== lineId))
+    setCartToken(mintCartToken())
+    // The failure this order attempt reported referred to the OLD cart shape.
+    setError(null)
+    // "item" counts QUANTITIES, matching StickyCart's "N item dipilih"
+    // vocabulary, and the suffix makes every announcement a text MUTATION —
+    // aria-live ignores same-string updates. Strictly decreasing per removal.
+    const remainingQty = cart.reduce((sum, i) => sum + i.quantity, 0) - item.quantity
+    if (remainingQty > 0) {
+      setRemovalNotice(
+        `Dihapus: ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''} — ${remainingQty} item tersisa`
+      )
+      itemsCardRef.current?.focus()
+    } else {
+      // Last line: the passive effect flushed right after this commit trips
+      // the empty-cart redirect; the page unmounts asynchronously once the
+      // SPA transition lands — focus has no stable target worth chasing, so
+      // announce the outcome instead (the live region outlives this commit
+      // and the polite update lands before the exit).
+      setRemovalNotice('Keranjang kosong — kembali ke katalog')
+    }
   }
 
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
@@ -284,7 +348,8 @@ export default function OrderReviewPage() {
     }
 
     const result = await createOrder({
-      cartToken,
+      // #112: omitted when the environment mints no token (see mintCartToken).
+      ...(cartToken ? { cartToken } : {}),
       items: cart.map(toOrderItemInput),
       notes: notes.trim() || undefined,
       fulfillmentMethod,
@@ -362,16 +427,30 @@ export default function OrderReviewPage() {
         <h1 className="text-xl font-semibold text-brand-crema">Review Pesanan</h1>
 
         {/* Items */}
-        <div className="rounded-xl border border-[rgba(245,235,201,0.25)] bg-brand-midnight overflow-hidden">
+        <div
+          ref={itemsCardRef}
+          role="group"
+          aria-label="Item Pesanan"
+          tabIndex={-1}
+          data-testid="order-items-card"
+          // Only ever focused programmatically after a removal (never a tab
+          // stop), so suppressing the ring loses no keyboard affordance.
+          className="rounded-xl border border-[rgba(245,235,201,0.25)] bg-brand-midnight overflow-hidden focus:outline-none"
+        >
           <div className="px-5 py-3 border-b border-[rgba(245,235,201,0.15)]">
             <p className="text-brand-parchment text-xs uppercase tracking-wider">Item Pesanan</p>
           </div>
           <div className="divide-y divide-[rgba(245,235,201,0.1)]">
-            {cart.map((item) => (
+            {cart.map((item) => {
+              // One spine expression (lineIdOf) for key + both testids, shared
+              // with the handler, the storage helper and CatalogView's
+              // qty-input- ids — catalog<->review testid agreement cannot drift.
+              const lineId = lineIdOf(item.productId, item.variantId ?? null)
+              return (
               <div
-                key={`${item.productId}:${item.variantId ?? ''}`}
+                key={lineId}
                 className="px-5 py-4 flex items-center justify-between gap-4"
-                data-testid={`order-item-${item.variantId ?? item.productId}`}
+                data-testid={`order-item-${lineId}`}
               >
                 <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                   <p className="text-brand-crema text-sm font-medium truncate">
@@ -385,8 +464,23 @@ export default function OrderReviewPage() {
                 <p className="text-brand-crema text-sm font-semibold whitespace-nowrap">
                   {formatIDR(item.unitPrice * item.quantity)}
                 </p>
+                {/* #112: per-line removal. No confirm dialog — delete is
+                    recoverable by re-adding the line in the catalog. */}
+                <button
+                  type="button"
+                  onClick={() => handleRemoveItem(item)}
+                  disabled={submitting}
+                  aria-label={`Hapus ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''} dari pesanan`}
+                  data-testid={`remove-item-${lineId}`}
+                  className="text-brand-parchment text-sm underline underline-offset-4
+                    hover:text-red-300 transition-colors whitespace-nowrap disabled:opacity-50
+                    inline-flex items-center justify-center min-h-[24px] min-w-[24px] px-1"
+                >
+                  Hapus
+                </button>
               </div>
-            ))}
+              )
+            })}
           </div>
           <div className="px-5 py-4 border-t border-[rgba(245,235,201,0.25)] flex items-center justify-between">
             <p className="text-brand-parchment text-sm font-medium">Subtotal</p>
@@ -395,6 +489,14 @@ export default function OrderReviewPage() {
             </p>
           </div>
         </div>
+
+        {/* #112 (WCAG 4.1.3): removal status for screen readers — the row
+            that carried focus unmounts, so the outcome must be announced.
+            Sibling of the focused card, never inside it: focus-content
+            reading and the polite live update would otherwise race. */}
+        <p role="status" className="sr-only" data-testid="item-removal-status">
+          {removalNotice}
+        </p>
 
         {/* Fulfillment */}
         <div data-testid="shipping-section" className="flex flex-col gap-3">

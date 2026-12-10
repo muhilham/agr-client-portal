@@ -11,6 +11,7 @@
  *   □ stale-snapshot guard: qty change after return is reflected in review
  *   □ hard reload of /portal keeps the cart
  *   □ order confirmation clears the cart for the next order
+ *   □ per-line "Hapus" on review (#112) persists back to the catalog
  *
  * Requires .env.e2e + seeded staging (auth.setup via storageState);
  * runs in the `portal` project.
@@ -125,6 +126,34 @@ test.describe('Cart persistence across catalog/review navigation (#107)', () => 
     await page.getByTestId('back-to-catalog-link').click()
     await expect(page).toHaveURL('/portal')
     expect(await stickyText(page)).toBe(stickyBefore)
+  })
+
+  test('per-line Hapus on review persists back to the catalog — no resurrection (#112)', async ({ page }) => {
+    await page.goto('/portal')
+
+    const a = await addFirstLineOfCard(page, 0)
+    const b = await addFirstLineOfCard(page, 1)
+
+    await page.getByTestId('review-order-button').click()
+    await expect(page).toHaveURL('/portal/order/review')
+    await expect(page.getByTestId(`order-item-${b.lineId}`)).toBeVisible()
+
+    await page.getByTestId(`remove-item-${b.lineId}`).click()
+    await expect(page.getByTestId(`order-item-${b.lineId}`)).toBeHidden()
+
+    // The trap: deleting only the review snapshot resurrects the row here,
+    // because CatalogView restores from `cart-quantities:<clientId>`.
+    await page.getByTestId('back-to-catalog-button').click()
+    await expect(page).toHaveURL('/portal')
+    await expect(page.getByTestId(`qty-input-${a.lineId}`)).toHaveValue(String(a.qty))
+    await expect(page.getByTestId(`qty-input-${b.lineId}`)).toHaveValue('')
+    // Sticky cart counts only the surviving line's quantity.
+    await expect(page.getByTestId('sticky-cart')).toContainText(`${a.qty} item dipilih`)
+
+    // And re-entering review shows exactly one row.
+    await page.getByTestId('review-order-button').click()
+    await expect(page.getByTestId(`order-item-${a.lineId}`)).toBeVisible()
+    await expect(page.getByTestId(`order-item-${b.lineId}`)).toBeHidden()
   })
 
   test('completing an order clears the persisted cart', async ({ page }) => {

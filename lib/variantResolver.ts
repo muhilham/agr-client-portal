@@ -278,11 +278,15 @@ export type CatalogLine = {
 
 export function linesOf(product: CatalogProduct): CatalogLine[] {
   if (product.variants.length > 0) {
-    return product.variants.map((v) => ({ ...v, lineId: v.variantId, variantId: v.variantId }))
+    return product.variants.map((v) => ({
+      ...v,
+      lineId: lineIdOf(product.id, v.variantId),
+      variantId: v.variantId,
+    }))
   }
   return [
     {
-      lineId: product.id,
+      lineId: lineIdOf(product.id, null),
       variantId: null,
       label: product.unit,
       effectivePrice: product.effectivePrice,
