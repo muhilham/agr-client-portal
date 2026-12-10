@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.20.0](https://github.com/muhilham/agr-client-portal/compare/v0.19.2...v0.20.0) (2026-12-10)
+
+
+### Features
+
+* **review:** per-line "Hapus" button on order review ([#112](https://github.com/muhilham/agr-client-portal/issues/112)) ([aee3070](https://github.com/muhilham/agr-client-portal/commit/aee3070e4c27800839ee512fb1460f7b830c6e63))
+
+
+### Bug Fixes
+
+* **review:** [#112](https://github.com/muhilham/agr-client-portal/issues/112) pass-3 — shared lineId spine in JSX, mutation-unique announcements, act parity ([6135887](https://github.com/muhilham/agr-client-portal/commit/613588771da8a17d9dc49f14e5ef897db2193c6c))
+* **review:** [#112](https://github.com/muhilham/agr-client-portal/issues/112) pass-4 — honest spine, quantity-semantics announcement, empty-cart branch ([46a6918](https://github.com/muhilham/agr-client-portal/commit/46a691835f4bb909287687389a97ce92c6263055))
+* **review:** [#112](https://github.com/muhilham/agr-client-portal/issues/112) review pass-1 — stale error, focus/announce, uuid-safe token ([e139419](https://github.com/muhilham/agr-client-portal/commit/e139419df1f38bf92963bbd596d79552e989bd68))
+* **review:** [#112](https://github.com/muhilham/agr-client-portal/issues/112) review pass-2 — token omission, live-region placement, honest pins ([6a43b58](https://github.com/muhilham/agr-client-portal/commit/6a43b586f1a49531e6280284f7721579f0210a02))
+
+
+### Tests
+
+* **review:** pin [#112](https://github.com/muhilham/agr-client-portal/issues/112) aria-labels per row; docs: cartStorage header notes review-page pruning ([725a8b2](https://github.com/muhilham/agr-client-portal/commit/725a8b2726b6a175f57a27d13763a1d7d0f34262))
+
+
+### Documentation
+
+* **review:** [#112](https://github.com/muhilham/agr-client-portal/issues/112) pass-6 — correct unmount timing in empty-cart branch comment ([32192c1](https://github.com/muhilham/agr-client-portal/commit/32192c1bc4d58d9a364a7aa7ecb44a1c7afca4f4))
+
 ## [0.19.2](https://github.com/muhilham/agr-client-portal/compare/v0.19.1...v0.19.2) (2026-12-09)
 
 
