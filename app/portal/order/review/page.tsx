@@ -410,7 +410,9 @@ export default function OrderReviewPage() {
           ref={itemsCardRef}
           tabIndex={-1}
           data-testid="order-items-card"
-          className="rounded-xl border border-[rgba(245,235,201,0.25)] bg-brand-midnight overflow-hidden"
+          // Only ever focused programmatically after a removal (never a tab
+          // stop), so suppressing the ring loses no keyboard affordance.
+          className="rounded-xl border border-[rgba(245,235,201,0.25)] bg-brand-midnight overflow-hidden focus:outline-none"
         >
           <div className="px-5 py-3 border-b border-[rgba(245,235,201,0.15)]">
             <p className="text-brand-parchment text-xs uppercase tracking-wider">Item Pesanan</p>
