@@ -205,7 +205,7 @@ describe('#112 removeStoredCartLine', () => {
   it('removes the line from BOTH scoped keys and returns the remaining snapshot', () => {
     const storage = new FakeStorage()
     const keep = item({ productId: 'p2', quantity: 3 })
-    persistCart(storage, 'c-1', { p1: 6, p2: 3 }, [item(), keep])
+    persistCart(storage, 'c-1', { p1: 5, p2: 3 }, [item(), keep])
 
     const remaining = removeStoredCartLine(storage, 'c-1', 'p1')
 
@@ -259,7 +259,7 @@ describe('#112 removeStoredCartLine', () => {
     const c2Snap = JSON.stringify([item({ productId: 'p9', quantity: 9 })])
     storage.setItem(cartQuantitiesKey('c-2'), c2Qty)
     storage.setItem(cartSnapshotKey('c-2'), c2Snap)
-    persistCart(storage, 'c-1', { p1: 6 }, [item()])
+    persistCart(storage, 'c-1', { p1: 5 }, [item()])
 
     removeStoredCartLine(storage, 'c-1', 'p1')
 
@@ -284,11 +284,11 @@ describe('#112 removeStoredCartLine', () => {
 
   it('unknown lineId rewrites the keys without losing any row', () => {
     const storage = new FakeStorage()
-    persistCart(storage, 'c-1', { p1: 6 }, [item()])
+    persistCart(storage, 'c-1', { p1: 5 }, [item()])
 
     const remaining = removeStoredCartLine(storage, 'c-1', 'ghost')
 
     expect(remaining).toEqual([item()])
-    expect(readStoredQuantities(storage, 'c-1')).toEqual({ p1: 6 })
+    expect(readStoredQuantities(storage, 'c-1')).toEqual({ p1: 5 })
   })
 })

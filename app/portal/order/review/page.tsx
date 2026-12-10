@@ -118,9 +118,11 @@ async function loadShippingRates(
 // whenever a line is removed, so the token never outlives the cart shape it
 // was minted for. crypto.randomUUID needs a secure context; where it's
 // missing, fall back to a uuid-shaped getRandomValues token — still unique
-// per mint, and schema-valid: the server's z.string().uuid() would reject
-// '' and turn every submission into INVALID_INPUT.
-function mintCartToken(): string {
+// per mint, and schema-valid. Environments with no crypto at all yield
+// undefined and the token is OMITTED from the payload: the server schema
+// (z.string().uuid().optional()) accepts that as "no idempotency", whereas
+// '' would be rejected and every submission would fail INVALID_INPUT.
+function mintCartToken(): string | undefined {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
   }
@@ -131,7 +133,7 @@ function mintCartToken(): string {
     const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
   }
-  return ''
+  return undefined
 }
 
 async function loadPickupInfo(
@@ -251,9 +253,9 @@ export default function OrderReviewPage() {
   // `cart-quantities:` resurrects the row on "← Kembali ke Katalog").
   // Everything downstream is free via the existing cart effect: a new
   // ratesKey signature bypasses the 1500ms throttle → re-quote + selectedRate
-  // reset; subtotal/total recompute from `cart`; removing the last line trips
-  // the empty-cart redirect to /portal. The idempotency token rotates because
-  // the cart shape it guards has changed.
+  // AND isManual reset; subtotal/total recompute from `cart`; removing the
+  // last line trips the empty-cart redirect to /portal. The idempotency token
+  // rotates because the cart shape it guards has changed.
   const handleRemoveItem = (item: CartItem) => {
     const lineId = lineIdOf(item.productId, item.variantId ?? null)
     if (clientIdRef.current) {
@@ -328,7 +330,8 @@ export default function OrderReviewPage() {
     }
 
     const result = await createOrder({
-      cartToken,
+      // #112: omitted when the environment mints no token (see mintCartToken).
+      ...(cartToken ? { cartToken } : {}),
       items: cart.map(toOrderItemInput),
       notes: notes.trim() || undefined,
       fulfillmentMethod,
@@ -408,6 +411,8 @@ export default function OrderReviewPage() {
         {/* Items */}
         <div
           ref={itemsCardRef}
+          role="group"
+          aria-label="Item Pesanan"
           tabIndex={-1}
           data-testid="order-items-card"
           // Only ever focused programmatically after a removal (never a tab
@@ -453,11 +458,6 @@ export default function OrderReviewPage() {
               </div>
             ))}
           </div>
-          {/* #112 (WCAG 4.1.3): removal status for screen readers — the row
-              that carried focus unmounts, so the outcome must be announced. */}
-          <p role="status" className="sr-only" data-testid="item-removal-status">
-            {removalNotice}
-          </p>
           <div className="px-5 py-4 border-t border-[rgba(245,235,201,0.25)] flex items-center justify-between">
             <p className="text-brand-parchment text-sm font-medium">Subtotal</p>
             <p className="text-brand-crema text-sm font-semibold" data-testid="shipping-subtotal">
@@ -465,6 +465,14 @@ export default function OrderReviewPage() {
             </p>
           </div>
         </div>
+
+        {/* #112 (WCAG 4.1.3): removal status for screen readers — the row
+            that carried focus unmounts, so the outcome must be announced.
+            Sibling of the focused card, never inside it: focus-content
+            reading and the polite live update would otherwise race. */}
+        <p role="status" className="sr-only" data-testid="item-removal-status">
+          {removalNotice}
+        </p>
 
         {/* Fulfillment */}
         <div data-testid="shipping-section" className="flex flex-col gap-3">

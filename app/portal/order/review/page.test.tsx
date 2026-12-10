@@ -206,8 +206,9 @@ describe('#112 per-line "Hapus" on review', () => {
     } as never)
 
   beforeEach(() => {
-    // Mock fn state is shared across describes in this file — clear so
-    // not.toHaveBeenCalled / calls[0] assertions are per-test.
+    // Defensive per-test reset: vi.restoreAllMocks() in the file-level
+    // afterEach already clears these in Vitest ^3.2, but the assertions
+    // below (not.toHaveBeenCalled, calls[0]) must not depend on that.
     mockRouter.replace.mockClear()
     mockRouter.push.mockClear()
     mockGetShippingRates.mockClear()
@@ -224,7 +225,11 @@ describe('#112 per-line "Hapus" on review', () => {
 
     render(<OrderReviewPage />)
 
-    await screen.findByTestId('order-item-p112a')
+    // Gate on a rates-dependent element: React flushes passive effects in a
+    // task AFTER the commit that renders rows, so findByTestId('order-item-…')
+    // can resolve before the mount quote has fired (this exact race was the
+    // cold-run flake on main's #107 suite pattern).
+    await screen.findByTestId('courier-option-jne')
     expect(screen.getByTestId('shipping-subtotal')).toHaveTextContent('Rp 1.080.000')
     const callsAtMount = mockGetShippingRates.mock.calls.length
     expect(callsAtMount).toBeGreaterThanOrEqual(1)
@@ -254,13 +259,15 @@ describe('#112 per-line "Hapus" on review', () => {
     render(<OrderReviewPage />)
 
     await screen.findByTestId('order-item-v112c')
-    // #112: per-row a11y name — product + variant, no separator artifacts.
-    expect(
-      screen.getByRole('button', { name: 'Hapus Gayo Wine Natural 1kg dari pesanan' })
-    ).toHaveAccessibleName('Hapus Gayo Wine Natural 1kg dari pesanan')
-    expect(
-      screen.getByRole('button', { name: 'Hapus Gayo Wine Natural dari pesanan' })
-    ).toBeTruthy()
+    // #112: per-row a11y name — testid-scoped so a label regression fails
+    // (getByRole+name would just resolve a different element). Both rows
+    // coexist with unambiguous names, no separator artifacts.
+    expect(screen.getByTestId('remove-item-v112c')).toHaveAccessibleName(
+      'Hapus Gayo Wine Natural 1kg dari pesanan'
+    )
+    expect(screen.getByTestId('remove-item-p112c')).toHaveAccessibleName(
+      'Hapus Gayo Wine Natural dari pesanan'
+    )
 
     fireEvent.click(screen.getByTestId('remove-item-v112c'))
 
@@ -384,8 +391,13 @@ describe('#112 per-line "Hapus" on review', () => {
 
     await waitFor(() => expect(screen.queryByTestId('order-item-p112i')).toBeNull())
     expect(screen.getByTestId('item-removal-status')).toHaveTextContent('Dihapus: Gayo Wine Natural')
-    // Activated element unmounted — focus must land on a stable node, not <body>.
-    expect(document.activeElement).toBe(screen.getByTestId('order-items-card'))
+    // Activated element unmounted — focus must land on a stable, NAMED node,
+    // not <body> (WCAG 2.4.3), and the live region must sit OUTSIDE the
+    // focused card so focus-reading and the polite update never race.
+    const card = screen.getByTestId('order-items-card')
+    expect(document.activeElement).toBe(card)
+    expect(card).toHaveAccessibleName('Item Pesanan')
+    expect(card.contains(screen.getByTestId('item-removal-status'))).toBe(false)
   })
 
   it('mints unique, uuid-shaped tokens even without crypto.randomUUID (insecure-context fallback)', async () => {
@@ -430,5 +442,59 @@ describe('#112 per-line "Hapus" on review', () => {
     expect(first[0].cartToken).toMatch(UUID_V4)
     expect(second[0].cartToken).toMatch(UUID_V4)
     expect(first[0].cartToken).not.toBe(second[0].cartToken)
+  })
+  it('submits WITHOUT a cartToken key when the environment mints none at all', async () => {
+    // No randomUUID, no getRandomValues: mint returns undefined and the
+    // payload omits the key — schema-legal "no idempotency", not INVALID_INPUT.
+    vi.stubGlobal('crypto', {})
+    const solo = line({ productId: 'p112l', quantity: 6 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([solo]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112l: 6 }))
+    ratesOk()
+    mockCreateOrder.mockResolvedValue({ ok: true, id: 'o-12', order_number: 'AGR-2026-0012', idempotent: false })
+
+    render(<OrderReviewPage />)
+
+    const courier = await screen.findByTestId('courier-option-jne')
+    fireEvent.click(courier)
+    await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('confirm-order-button'))
+
+    await waitFor(() => expect(mockCreateOrder).toHaveBeenCalledTimes(1))
+    // `in` semantics: catches a payload that re-added the key with undefined.
+    expect('cartToken' in mockCreateOrder.mock.calls[0][0]).toBe(false)
+    await waitFor(() =>
+      expect(mockRouter.push).toHaveBeenCalledWith(expect.stringContaining('/portal/order/confirmation'))
+    )
+  })
+
+  it('a removal drops an active manual-shipping choice (documented re-quote consequence)', async () => {
+    // Pinning the ISSUE item-3 mechanism: the same effect that re-quotes
+    // also runs setIsManual(false) inside loadShippingRates — manual mode
+    // survives address edits but NOT cart-shape changes. Documented, chosen.
+    const a = line({ productId: 'p112m', quantity: 6 })
+    const b = line({ productId: 'p112n', unitPrice: 20000, quantity: 2, minQty: 1 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([a, b]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112m: 6, p112n: 2 }))
+    ratesOk()
+
+    render(<OrderReviewPage />)
+
+    await screen.findByTestId('order-item-p112n')
+    // The manual toggle only renders under ratesState.kind === 'ready' —
+    // wait on a rates-gated element, not the row (which lands on cart load).
+    await screen.findByTestId('courier-option-jne')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Kurir tidak tersedia? Gunakan ongkir manual' })
+    )
+    expect(screen.getByTestId('shipping-total-note')).toHaveTextContent('Ongkir akan dihitung admin')
+
+    fireEvent.click(screen.getByTestId('remove-item-p112n'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('shipping-total-note')).toHaveTextContent(
+        'Pilih kurir untuk melihat total akhir'
+      )
+    )
   })
 })
