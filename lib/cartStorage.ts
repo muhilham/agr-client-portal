@@ -1,6 +1,7 @@
 // #107 — client-scoped sessionStorage keys for the in-progress cart.
 //
-// Two keys per client, both written continuously by CatalogView:
+// Two keys per client — written continuously by CatalogView, pruned
+// line-by-line by the review page (#112):
 //   cart-quantities:<clientId> → Record<lineId, qty>  (durable source of truth;
 //     re-derived against the live catalog on restore, so stale unitPrice/minQty
 //     from old cliff rules self-heal)

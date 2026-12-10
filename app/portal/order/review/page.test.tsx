@@ -254,6 +254,13 @@ describe('#112 per-line "Hapus" on review', () => {
     render(<OrderReviewPage />)
 
     await screen.findByTestId('order-item-v112c')
+    // #112: per-row a11y name — product + variant, no separator artifacts.
+    expect(
+      screen.getByRole('button', { name: 'Hapus Gayo Wine Natural 1kg dari pesanan' })
+    ).toHaveAccessibleName('Hapus Gayo Wine Natural 1kg dari pesanan')
+    expect(
+      screen.getByRole('button', { name: 'Hapus Gayo Wine Natural dari pesanan' })
+    ).toBeTruthy()
 
     fireEvent.click(screen.getByTestId('remove-item-v112c'))
 
