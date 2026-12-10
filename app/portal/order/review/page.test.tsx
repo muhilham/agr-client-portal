@@ -316,6 +316,9 @@ describe('#112 per-line "Hapus" on review', () => {
 
     fireEvent.click(screen.getByTestId('remove-item-p112f'))
     await waitFor(() => expect(screen.queryByTestId('order-item-p112f')).toBeNull())
+    // #112: the stale error reported for the OLD cart shape must not keep
+    // screaming above a cart that no longer has the offending line.
+    expect(screen.queryByTestId('order-error')).toBeNull()
 
     // Re-quote cleared the courier selection → re-pick, then confirm.
     const courier2 = await screen.findByTestId('courier-option-jne')
@@ -362,5 +365,70 @@ describe('#112 per-line "Hapus" on review', () => {
     await waitFor(() =>
       expect(mockRouter.push).toHaveBeenCalledWith(expect.stringContaining('/portal/order/confirmation'))
     )
+  })
+  it('after a removal, focus moves to the items card and the status region announces it (WCAG 2.4.3/4.1.3)', async () => {
+    const a = line({ productId: 'p112h', quantity: 6 })
+    const b = line({ productId: 'p112i', unitPrice: 20000, quantity: 2, minQty: 1 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([a, b]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112h: 6, p112i: 2 }))
+    ratesOk()
+
+    render(<OrderReviewPage />)
+    await screen.findByTestId('order-item-p112i')
+
+    const btn = screen.getByTestId('remove-item-p112i')
+    btn.focus()
+    expect(document.activeElement).toBe(btn)
+
+    fireEvent.click(btn)
+
+    await waitFor(() => expect(screen.queryByTestId('order-item-p112i')).toBeNull())
+    expect(screen.getByTestId('item-removal-status')).toHaveTextContent('Dihapus: Gayo Wine Natural')
+    // Activated element unmounted — focus must land on a stable node, not <body>.
+    expect(document.activeElement).toBe(screen.getByTestId('order-items-card'))
+  })
+
+  it('mints unique, uuid-shaped tokens even without crypto.randomUUID (insecure-context fallback)', async () => {
+    // Strip randomUUID, keep a deterministic getRandomValues: two mints must
+    // still produce distinct tokens the server schema would accept.
+    let call = 0
+    vi.stubGlobal('crypto', {
+      getRandomValues: (arr: Uint8Array) => {
+        for (let i = 0; i < arr.length; i++) arr[i] = (call * 31 + i * 7 + 3) % 256
+        call++
+        return arr
+      },
+    })
+    const a = line({ productId: 'p112j', quantity: 6 })
+    const b = line({ productId: 'p112k', unitPrice: 20000, quantity: 2, minQty: 1 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([a, b]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112j: 6, p112k: 2 }))
+    ratesOk()
+    mockCreateOrder
+      .mockResolvedValueOnce({ ok: false, error_code: 'VALIDATION', message: 'Gagal (probe)' })
+      .mockResolvedValue({ ok: true, id: 'o-11', order_number: 'AGR-2026-0011', idempotent: false })
+
+    render(<OrderReviewPage />)
+
+    const courier = await screen.findByTestId('courier-option-jne')
+    fireEvent.click(courier)
+    await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await waitFor(() => expect(screen.getByTestId('order-error')).toHaveTextContent('Gagal (probe)'))
+
+    fireEvent.click(screen.getByTestId('remove-item-p112k'))
+    await waitFor(() => expect(screen.queryByTestId('order-item-p112k')).toBeNull())
+
+    const courier2 = await screen.findByTestId('courier-option-jne')
+    fireEvent.click(courier2)
+    await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await waitFor(() => expect(mockCreateOrder).toHaveBeenCalledTimes(2))
+
+    const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+    const [first, second] = mockCreateOrder.mock.calls
+    expect(first[0].cartToken).toMatch(UUID_V4)
+    expect(second[0].cartToken).toMatch(UUID_V4)
+    expect(first[0].cartToken).not.toBe(second[0].cartToken)
   })
 })

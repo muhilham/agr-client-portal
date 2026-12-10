@@ -116,12 +116,22 @@ async function loadShippingRates(
 // #112: the idempotency token binds ONE cart shape in lib/idempotency.ts
 // (cartToken → cached order). Mint a fresh one on mount and rotate it
 // whenever a line is removed, so the token never outlives the cart shape it
-// was minted for. '' fallback mirrors pre-#112 behavior where randomUUID is
-// unavailable (all shipping browsers have it).
+// was minted for. crypto.randomUUID needs a secure context; where it's
+// missing, fall back to a uuid-shaped getRandomValues token — still unique
+// per mint, and schema-valid: the server's z.string().uuid() would reject
+// '' and turn every submission into INVALID_INPUT.
 function mintCartToken(): string {
-  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : ''
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const b = crypto.getRandomValues(new Uint8Array(16))
+    b[6] = (b[6] & 0x0f) | 0x40 // version 4
+    b[8] = (b[8] & 0x3f) | 0x80 // variant 10xx
+    const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+  }
+  return ''
 }
 
 async function loadPickupInfo(
@@ -157,6 +167,10 @@ export default function OrderReviewPage() {
   const [cart, setCart] = useState<CartItem[]>([])
   const [cartLoaded, setCartLoaded] = useState(false)
   const clientIdRef = useRef<string | null>(null)
+  // #112: focus target after a row unmounts (WCAG 2.4.3 — keyboard focus must
+  // not silently drop to <body> when the activated element is removed).
+  const itemsCardRef = useRef<HTMLDivElement | null>(null)
+  const [removalNotice, setRemovalNotice] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -245,8 +259,13 @@ export default function OrderReviewPage() {
     if (clientIdRef.current) {
       removeStoredCartLine(window.sessionStorage, clientIdRef.current, lineId)
     }
-    setCart(cart.filter((i) => lineIdOf(i.productId, i.variantId ?? null) !== lineId))
+    // Functional update: never resurrect a row another queued removal deleted.
+    setCart((prev) => prev.filter((i) => lineIdOf(i.productId, i.variantId ?? null) !== lineId))
     setCartToken(mintCartToken())
+    // The failure this order attempt reported referred to the OLD cart shape.
+    setError(null)
+    setRemovalNotice(`Dihapus: ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''}`)
+    itemsCardRef.current?.focus()
   }
 
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
@@ -387,7 +406,12 @@ export default function OrderReviewPage() {
         <h1 className="text-xl font-semibold text-brand-crema">Review Pesanan</h1>
 
         {/* Items */}
-        <div className="rounded-xl border border-[rgba(245,235,201,0.25)] bg-brand-midnight overflow-hidden">
+        <div
+          ref={itemsCardRef}
+          tabIndex={-1}
+          data-testid="order-items-card"
+          className="rounded-xl border border-[rgba(245,235,201,0.25)] bg-brand-midnight overflow-hidden"
+        >
           <div className="px-5 py-3 border-b border-[rgba(245,235,201,0.15)]">
             <p className="text-brand-parchment text-xs uppercase tracking-wider">Item Pesanan</p>
           </div>
@@ -419,13 +443,19 @@ export default function OrderReviewPage() {
                   aria-label={`Hapus ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''} dari pesanan`}
                   data-testid={`remove-item-${item.variantId ?? item.productId}`}
                   className="text-brand-parchment text-sm underline underline-offset-4
-                    hover:text-red-300 transition-colors whitespace-nowrap disabled:opacity-50"
+                    hover:text-red-300 transition-colors whitespace-nowrap disabled:opacity-50
+                    inline-flex items-center justify-center min-h-[24px] min-w-[24px] px-1"
                 >
                   Hapus
                 </button>
               </div>
             ))}
           </div>
+          {/* #112 (WCAG 4.1.3): removal status for screen readers — the row
+              that carried focus unmounts, so the outcome must be announced. */}
+          <p role="status" className="sr-only" data-testid="item-removal-status">
+            {removalNotice}
+          </p>
           <div className="px-5 py-4 border-t border-[rgba(245,235,201,0.25)] flex items-center justify-between">
             <p className="text-brand-parchment text-sm font-medium">Subtotal</p>
             <p className="text-brand-crema text-sm font-semibold" data-testid="shipping-subtotal">
