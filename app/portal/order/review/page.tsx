@@ -261,21 +261,29 @@ export default function OrderReviewPage() {
     if (clientIdRef.current) {
       removeStoredCartLine(window.sessionStorage, clientIdRef.current, lineId)
     }
-    // Functional update: never resurrect a row another queued removal deleted.
+    // Functional update keeps the state write correct even for a future
+    // programmatic batch caller; the count below reads `cart` directly, which
+    // is exact for today's flow — removals arrive as discrete click events,
+    // and React flushes each discrete event before dispatching the next.
     setCart((prev) => prev.filter((i) => lineIdOf(i.productId, i.variantId ?? null) !== lineId))
     setCartToken(mintCartToken())
     // The failure this order attempt reported referred to the OLD cart shape.
     setError(null)
-    // The remaining-count suffix makes every announcement a text MUTATION —
-    // aria-live ignores same-string updates, and two same-named lines would
-    // otherwise announce only the first removal.
-    const remainingCount = cart.filter(
-      (i) => lineIdOf(i.productId, i.variantId ?? null) !== lineId
-    ).length
-    setRemovalNotice(
-      `Dihapus: ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''} — ${remainingCount} item tersisa`
-    )
-    itemsCardRef.current?.focus()
+    // "item" counts QUANTITIES, matching StickyCart's "N item dipilih"
+    // vocabulary, and the suffix makes every announcement a text MUTATION —
+    // aria-live ignores same-string updates. Strictly decreasing per removal.
+    const remainingQty = cart.reduce((sum, i) => sum + i.quantity, 0) - item.quantity
+    if (remainingQty > 0) {
+      setRemovalNotice(
+        `Dihapus: ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''} — ${remainingQty} item tersisa`
+      )
+      itemsCardRef.current?.focus()
+    } else {
+      // Last line: the empty-cart redirect unmounts this page in the same
+      // commit, so there is no stable focus target left to move to — announce
+      // the outcome instead of the (doomed) per-line removal line.
+      setRemovalNotice('Keranjang kosong — kembali ke katalog')
+    }
   }
 
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)

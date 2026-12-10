@@ -397,7 +397,7 @@ describe('#112 per-line "Hapus" on review', () => {
 
     await waitFor(() => expect(screen.queryByTestId('order-item-p112i')).toBeNull())
     expect(screen.getByTestId('item-removal-status')).toHaveTextContent(
-      'Dihapus: Gayo Wine Natural — 1 item tersisa'
+      'Dihapus: Gayo Wine Natural — 6 item tersisa'
     )
     // Activated element unmounted — focus must land on a stable, NAMED node,
     // not <body> (WCAG 2.4.3), and the live region must sit OUTSIDE the
@@ -407,12 +407,15 @@ describe('#112 per-line "Hapus" on review', () => {
     expect(card).toHaveAccessibleName('Item Pesanan')
     expect(card.contains(screen.getByTestId('item-removal-status'))).toBe(false)
 
-    // Same productName, different line: the count suffix guarantees the second
-    // removal is a text mutation — aria-live never re-announces identical text.
+    // Same productName, different line: the quantity-count suffix guarantees a
+    // second removal is a text mutation — aria-live never re-announces
+    // identical text. NOTE: jsdom only — with the mocked router the page never
+    // unmounts; in production this last removal redirects to /portal and the
+    // empty-cart branch below is what commits before the SPA transition.
     fireEvent.click(screen.getByTestId('remove-item-p112h'))
     await waitFor(() =>
       expect(screen.getByTestId('item-removal-status')).toHaveTextContent(
-        'Dihapus: Gayo Wine Natural — 0 item tersisa'
+        'Keranjang kosong — kembali ke katalog'
       )
     )
   })
@@ -493,8 +496,10 @@ describe('#112 per-line "Hapus" on review', () => {
 
   it('a removal drops an active manual-shipping choice (documented re-quote consequence)', async () => {
     // Pinning the ISSUE item-3 mechanism: the same effect that re-quotes
-    // also runs setIsManual(false) inside loadShippingRates — manual mode
-    // survives address edits but NOT cart-shape changes. Documented, chosen.
+    // also runs setIsManual(false) inside loadShippingRates — ANY re-quote
+    // trigger drops manual mode, cart-shape changes here and #101 address
+    // switches alike (both change the ratesKey and run the same body).
+    // Documented, chosen.
     const a = line({ productId: 'p112m', quantity: 6 })
     const b = line({ productId: 'p112n', unitPrice: 20000, quantity: 2, minQty: 1 })
     sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([a, b]))
