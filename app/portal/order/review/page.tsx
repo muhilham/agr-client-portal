@@ -279,9 +279,11 @@ export default function OrderReviewPage() {
       )
       itemsCardRef.current?.focus()
     } else {
-      // Last line: the empty-cart redirect unmounts this page in the same
-      // commit, so there is no stable focus target left to move to — announce
-      // the outcome instead of the (doomed) per-line removal line.
+      // Last line: the passive effect flushed right after this commit trips
+      // the empty-cart redirect; the page unmounts asynchronously once the
+      // SPA transition lands — focus has no stable target worth chasing, so
+      // announce the outcome instead (the live region outlives this commit
+      // and the polite update lands before the exit).
       setRemovalNotice('Keranjang kosong — kembali ke katalog')
     }
   }
