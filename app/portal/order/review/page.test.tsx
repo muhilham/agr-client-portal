@@ -71,6 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   sessionStorage.clear()
 })
 
@@ -186,6 +187,173 @@ describe('#107 post-order clear', () => {
       expect.objectContaining({
         items: [{ productId: 'p1', quantity: 7 }],
       })
+    )
+  })
+})
+
+describe('#112 per-line "Hapus" on review', () => {
+  // Fresh product ids per test: the page's module-level rates throttle keys
+  // on the items signature, so identical signatures across tests would be
+  // swallowed within 1500ms and starve the re-quote assertions.
+  const line = (over: Partial<CartItem>): CartItem => ({ ...cartItem, ...over })
+  const ratesOk = () =>
+    mockGetShippingRates.mockResolvedValue({
+      ok: true,
+      kind: 'rates',
+      rates: [rate],
+      address,
+      addresses: [],
+    } as never)
+
+  beforeEach(() => {
+    // Mock fn state is shared across describes in this file — clear so
+    // not.toHaveBeenCalled / calls[0] assertions are per-test.
+    mockRouter.replace.mockClear()
+    mockRouter.push.mockClear()
+    mockGetShippingRates.mockClear()
+    mockCreateOrder.mockClear()
+    mockGetCartClientId.mockResolvedValue('c-1')
+  })
+
+  it('dropping a row removes it, recomputes Subtotal, and re-quotes with the reduced items', async () => {
+    const a = line({ productId: 'p112a', quantity: 6 })
+    const b = line({ productId: 'p112b', unitPrice: 20000, quantity: 9 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([a, b]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112a: 6, p112b: 9 }))
+    ratesOk()
+
+    render(<OrderReviewPage />)
+
+    await screen.findByTestId('order-item-p112a')
+    expect(screen.getByTestId('shipping-subtotal')).toHaveTextContent('Rp 1.080.000')
+    const callsAtMount = mockGetShippingRates.mock.calls.length
+    expect(callsAtMount).toBeGreaterThanOrEqual(1)
+    expect(mockGetShippingRates.mock.lastCall![0]).toMatchObject({
+      items: [{ productId: 'p112a', quantity: 6 }, { productId: 'p112b', quantity: 9 }],
+    })
+
+    fireEvent.click(screen.getByTestId('remove-item-p112b'))
+
+    await waitFor(() => expect(screen.queryByTestId('order-item-p112b')).toBeNull())
+    expect(screen.getByTestId('order-item-p112a')).toBeVisible()
+    expect(screen.getByTestId('shipping-subtotal')).toHaveTextContent('Rp 900.000')
+    // New cart shape → new ratesKey signature → throttle bypassed → re-quote.
+    await waitFor(() => expect(mockGetShippingRates.mock.calls.length).toBeGreaterThan(callsAtMount))
+    expect(mockGetShippingRates.mock.lastCall![0]).toMatchObject({
+      items: [{ productId: 'p112a', quantity: 6 }],
+    })
+  })
+
+  it('persists removal into BOTH storage keys; deleting a variant line keeps the flat line of the same product', async () => {
+    const flat = line({ productId: 'p112c', quantity: 6 })
+    const variant = line({ productId: 'p112c', variantId: 'v112c', variantLabel: '1kg', quantity: 2, unitPrice: 95000, minQty: 1 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([flat, variant]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112c: 6, v112c: 2 }))
+    ratesOk()
+
+    render(<OrderReviewPage />)
+
+    await screen.findByTestId('order-item-v112c')
+
+    fireEvent.click(screen.getByTestId('remove-item-v112c'))
+
+    await waitFor(() => expect(screen.queryByTestId('order-item-v112c')).toBeNull())
+    expect(screen.getByTestId('order-item-p112c')).toBeVisible()
+    expect(JSON.parse(sessionStorage.getItem(cartQuantitiesKey('c-1'))!)).toEqual({ p112c: 6 })
+    expect(JSON.parse(sessionStorage.getItem(cartSnapshotKey('c-1'))!)).toEqual([flat])
+  })
+
+  it('removing the last row redirects to the catalog and empties both storage keys', async () => {
+    const solo = line({ productId: 'p112d', quantity: 6 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([solo]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112d: 6 }))
+    ratesOk()
+
+    render(<OrderReviewPage />)
+
+    await screen.findByTestId('order-item-p112d')
+    expect(mockRouter.replace).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('remove-item-p112d'))
+
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/portal'))
+    expect(JSON.parse(sessionStorage.getItem(cartQuantitiesKey('c-1'))!)).toEqual({})
+    expect(JSON.parse(sessionStorage.getItem(cartSnapshotKey('c-1'))!)).toEqual([])
+  })
+
+  it('confirm after a removal orders only the remaining lines under a FRESH idempotency token', async () => {
+    // Deterministic uuid source so the token ROTATION itself is observable.
+    let uuidSeq = 0
+    vi.stubGlobal('crypto', {
+      randomUUID: () => `11111111-1111-4111-8111-00000000${String(++uuidSeq).padStart(4, '0')}`,
+    })
+    const a = line({ productId: 'p112e', quantity: 6 })
+    const b = line({ productId: 'p112f', unitPrice: 20000, quantity: 2, minQty: 1 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([a, b]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112e: 6, p112f: 2 }))
+    ratesOk()
+    mockCreateOrder
+      .mockResolvedValueOnce({ ok: false, error_code: 'VALIDATION', message: 'Gagal (probe)' })
+      .mockResolvedValue({ ok: true, id: 'o-9', order_number: 'AGR-2026-0009', idempotent: false })
+
+    render(<OrderReviewPage />)
+
+    // First confirm fails — that keeps the page alive to observe the token
+    // minted for THIS cart shape before anything is removed.
+    const courier = await screen.findByTestId('courier-option-jne')
+    fireEvent.click(courier)
+    await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await waitFor(() => expect(screen.getByTestId('order-error')).toHaveTextContent('Gagal (probe)'))
+    expect(mockCreateOrder).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTestId('remove-item-p112f'))
+    await waitFor(() => expect(screen.queryByTestId('order-item-p112f')).toBeNull())
+
+    // Re-quote cleared the courier selection → re-pick, then confirm.
+    const courier2 = await screen.findByTestId('courier-option-jne')
+    fireEvent.click(courier2)
+    await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('confirm-order-button'))
+
+    await waitFor(() => expect(mockCreateOrder).toHaveBeenCalledTimes(2))
+    const [first, second] = mockCreateOrder.mock.calls
+    expect(first[0]).toMatchObject({ items: [{ productId: 'p112e', quantity: 6 }, { productId: 'p112f', quantity: 2 }] })
+    expect(second[0]).toMatchObject({ items: [{ productId: 'p112e', quantity: 6 }] })
+    expect(first[0].cartToken).not.toBe(second[0].cartToken)
+    await waitFor(() =>
+      expect(mockRouter.push).toHaveBeenCalledWith(expect.stringContaining('/portal/order/confirmation'))
+    )
+  })
+
+  it('Hapus is inert while an order submission is in flight', async () => {
+    const solo = line({ productId: 'p112g', quantity: 6 })
+    sessionStorage.setItem(cartSnapshotKey('c-1'), JSON.stringify([solo]))
+    sessionStorage.setItem(cartQuantitiesKey('c-1'), JSON.stringify({ p112g: 6 }))
+    ratesOk()
+    let release: (v: unknown) => void = () => {}
+    mockCreateOrder.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve
+      })
+    )
+
+    render(<OrderReviewPage />)
+
+    const courier = await screen.findByTestId('courier-option-jne')
+    fireEvent.click(courier)
+    await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await waitFor(() => expect(screen.getByTestId('remove-item-p112g')).toBeDisabled())
+
+    // The inert click must not drop the row (deleting mid-create races the
+    // in-flight order payload).
+    fireEvent.click(screen.getByTestId('remove-item-p112g'))
+    expect(screen.getByTestId('order-item-p112g')).toBeVisible()
+
+    release({ ok: true, id: 'o-10', order_number: 'AGR-2026-0010', idempotent: false })
+    await waitFor(() =>
+      expect(mockRouter.push).toHaveBeenCalledWith(expect.stringContaining('/portal/order/confirmation'))
     )
   })
 })

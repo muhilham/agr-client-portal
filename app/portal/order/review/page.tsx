@@ -7,7 +7,8 @@ import { createOrder } from '../_actions/createOrder'
 import { getShippingRates } from '../_actions/getShippingRates'
 import { getPickupInfo } from '../_actions/getPickupInfo'
 import { getCartClientId } from '../_actions/getCartClientId'
-import { clearCartStorage, readStoredCart } from '@/lib/cartStorage'
+import { clearCartStorage, readStoredCart, removeStoredCartLine } from '@/lib/cartStorage'
+import { lineIdOf } from '@/lib/variantResolver'
 import { CartItem } from '@/lib/cart'
 import AddressCard, { AddressCardEmpty } from './_components/AddressCard'
 import AddressPicker from './_components/AddressPicker'
@@ -112,6 +113,17 @@ async function loadShippingRates(
   }
 }
 
+// #112: the idempotency token binds ONE cart shape in lib/idempotency.ts
+// (cartToken → cached order). Mint a fresh one on mount and rotate it
+// whenever a line is removed, so the token never outlives the cart shape it
+// was minted for. '' fallback mirrors pre-#112 behavior where randomUUID is
+// unavailable (all shipping browsers have it).
+function mintCartToken(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : ''
+}
+
 async function loadPickupInfo(
   items: CartItem[],
   setPickupState: React.Dispatch<React.SetStateAction<PickupState>>,
@@ -168,11 +180,7 @@ export default function OrderReviewPage() {
   const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [cartToken] = useState(() =>
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : ''
-  )
+  const [cartToken, setCartToken] = useState(mintCartToken)
   const [fulfillmentMethod, setFulfillmentMethod] = useState<FulfillmentMethod>('SHIPPING')
   const [ratesState, setRatesState] = useState<RatesState>({ kind: 'loading' })
   const [selectedRate, setSelectedRate] = useState<RateOption | null>(null)
@@ -222,6 +230,23 @@ export default function OrderReviewPage() {
   const handleAddressChange = (addressId: string) => {
     if (addressId === effectiveAddressId) return
     setSelectedAddressId(addressId)
+  }
+
+  // #112: drop one line from the in-memory cart AND from sessionStorage
+  // (both scoped keys — otherwise CatalogView's restore from
+  // `cart-quantities:` resurrects the row on "← Kembali ke Katalog").
+  // Everything downstream is free via the existing cart effect: a new
+  // ratesKey signature bypasses the 1500ms throttle → re-quote + selectedRate
+  // reset; subtotal/total recompute from `cart`; removing the last line trips
+  // the empty-cart redirect to /portal. The idempotency token rotates because
+  // the cart shape it guards has changed.
+  const handleRemoveItem = (item: CartItem) => {
+    const lineId = lineIdOf(item.productId, item.variantId ?? null)
+    if (clientIdRef.current) {
+      removeStoredCartLine(window.sessionStorage, clientIdRef.current, lineId)
+    }
+    setCart(cart.filter((i) => lineIdOf(i.productId, i.variantId ?? null) !== lineId))
+    setCartToken(mintCartToken())
   }
 
   const subtotal = cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
@@ -385,6 +410,19 @@ export default function OrderReviewPage() {
                 <p className="text-brand-crema text-sm font-semibold whitespace-nowrap">
                   {formatIDR(item.unitPrice * item.quantity)}
                 </p>
+                {/* #112: per-line removal. No confirm dialog — delete is
+                    recoverable by re-adding the line in the catalog. */}
+                <button
+                  type="button"
+                  onClick={() => handleRemoveItem(item)}
+                  disabled={submitting}
+                  aria-label={`Hapus ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''} dari pesanan`}
+                  data-testid={`remove-item-${item.variantId ?? item.productId}`}
+                  className="text-brand-parchment text-sm underline underline-offset-4
+                    hover:text-red-300 transition-colors whitespace-nowrap disabled:opacity-50"
+                >
+                  Hapus
+                </button>
               </div>
             ))}
           </div>

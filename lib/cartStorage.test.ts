@@ -11,6 +11,7 @@ import {
   persistCart,
   readStoredCart,
   readStoredQuantities,
+  removeStoredCartLine,
   type StorageLike,
 } from './cartStorage'
 import type { CartItem } from './cart'
@@ -197,5 +198,97 @@ describe('clear', () => {
     expect(storage.getItem(LEGACY_CART_KEY)).toBeNull()
     expect(storage.getItem('auth-thing')).toBe('keep')
     expect(storage.length).toBe(1)
+  })
+})
+
+describe('#112 removeStoredCartLine', () => {
+  it('removes the line from BOTH scoped keys and returns the remaining snapshot', () => {
+    const storage = new FakeStorage()
+    const keep = item({ productId: 'p2', quantity: 3 })
+    persistCart(storage, 'c-1', { p1: 6, p2: 3 }, [item(), keep])
+
+    const remaining = removeStoredCartLine(storage, 'c-1', 'p1')
+
+    expect(remaining).toEqual([keep])
+    expect(readStoredQuantities(storage, 'c-1')).toEqual({ p2: 3 })
+    expect(readStoredCart(storage, 'c-1')).toEqual([keep])
+  })
+
+  it('keys on variantId ?? productId: neither direction of a same-product pair is collateral', () => {
+    const storage = new FakeStorage()
+    const flat = item({ productId: 'p1', quantity: 6 })
+    const variant = item({ productId: 'p1', variantId: 'v1', variantLabel: '1kg', quantity: 2 })
+    persistCart(storage, 'c-1', { p1: 6, v1: 2 }, [flat, variant])
+
+    // Removing the variant line keeps the flat line of the SAME product.
+    const afterVariant = removeStoredCartLine(storage, 'c-1', 'v1')
+    expect(afterVariant).toEqual([flat])
+    expect(readStoredQuantities(storage, 'c-1')).toEqual({ p1: 6 })
+
+    // And symmetrically: removing the flat line keeps the variant line.
+    persistCart(storage, 'c-1', { p1: 6, v1: 2 }, [flat, variant])
+    const afterFlat = removeStoredCartLine(storage, 'c-1', 'p1')
+    expect(afterFlat).toEqual([expect.objectContaining({ productId: 'p1', variantId: 'v1' })])
+    expect(readStoredQuantities(storage, 'c-1')).toEqual({ v1: 2 })
+  })
+
+  it('missing/empty storage is safe: returns [] and rewrites both keys as empty-valid', () => {
+    const storage = new FakeStorage()
+
+    expect(removeStoredCartLine(storage, 'c-1', 'p1')).toEqual([])
+    // Both keys now hold parseable empties — restore side reads them as no cart.
+    expect(storage.getItem(cartQuantitiesKey('c-1'))).toBe('{}')
+    expect(storage.getItem(cartSnapshotKey('c-1'))).toBe('[]')
+    expect(readStoredQuantities(storage, 'c-1')).toEqual({})
+    expect(readStoredCart(storage, 'c-1')).toEqual([])
+  })
+
+  it('corrupt stored values degrade to empty and are rewritten clean (never throws)', () => {
+    const storage = new FakeStorage()
+    storage.setItem(cartQuantitiesKey('c-1'), '}{not json')
+    storage.setItem(cartSnapshotKey('c-1'), '"not an array"')
+
+    expect(removeStoredCartLine(storage, 'c-1', 'p1')).toEqual([])
+    expect(JSON.parse(storage.getItem(cartQuantitiesKey('c-1'))!)).toEqual({})
+    expect(JSON.parse(storage.getItem(cartSnapshotKey('c-1'))!)).toEqual([])
+  })
+
+  it('client isolation: removing under c-1 leaves c-2 keys byte-identical', () => {
+    const storage = new FakeStorage()
+    const c2Qty = JSON.stringify({ p9: 9 })
+    const c2Snap = JSON.stringify([item({ productId: 'p9', quantity: 9 })])
+    storage.setItem(cartQuantitiesKey('c-2'), c2Qty)
+    storage.setItem(cartSnapshotKey('c-2'), c2Snap)
+    persistCart(storage, 'c-1', { p1: 6 }, [item()])
+
+    removeStoredCartLine(storage, 'c-1', 'p1')
+
+    expect(storage.getItem(cartQuantitiesKey('c-2'))).toBe(c2Qty)
+    expect(storage.getItem(cartSnapshotKey('c-2'))).toBe(c2Snap)
+  })
+
+  it('storage that throws on read or write never propagates (quota / private mode)', () => {
+    const hostile: StorageLike = {
+      getItem() {
+        throw new Error('SecurityError')
+      },
+      setItem() {
+        throw new Error('QuotaExceeded')
+      },
+      removeItem() {
+        throw new Error('SecurityError')
+      },
+    }
+    expect(removeStoredCartLine(hostile, 'c-1', 'p1')).toEqual([])
+  })
+
+  it('unknown lineId rewrites the keys without losing any row', () => {
+    const storage = new FakeStorage()
+    persistCart(storage, 'c-1', { p1: 6 }, [item()])
+
+    const remaining = removeStoredCartLine(storage, 'c-1', 'ghost')
+
+    expect(remaining).toEqual([item()])
+    expect(readStoredQuantities(storage, 'c-1')).toEqual({ p1: 6 })
   })
 })
