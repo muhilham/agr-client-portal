@@ -317,7 +317,9 @@ describe('#112 per-line "Hapus" on review', () => {
     const courier = await screen.findByTestId('courier-option-jne')
     fireEvent.click(courier)
     await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('confirm-order-button'))
+    })
     await waitFor(() => expect(screen.getByTestId('order-error')).toHaveTextContent('Gagal (probe)'))
     expect(mockCreateOrder).toHaveBeenCalledTimes(1)
 
@@ -331,7 +333,9 @@ describe('#112 per-line "Hapus" on review', () => {
     const courier2 = await screen.findByTestId('courier-option-jne')
     fireEvent.click(courier2)
     await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('confirm-order-button'))
+    })
 
     await waitFor(() => expect(mockCreateOrder).toHaveBeenCalledTimes(2))
     const [first, second] = mockCreateOrder.mock.calls
@@ -360,7 +364,9 @@ describe('#112 per-line "Hapus" on review', () => {
     const courier = await screen.findByTestId('courier-option-jne')
     fireEvent.click(courier)
     await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('confirm-order-button'))
+    })
     await waitFor(() => expect(screen.getByTestId('remove-item-p112g')).toBeDisabled())
 
     // The inert click must not drop the row (deleting mid-create races the
@@ -390,7 +396,9 @@ describe('#112 per-line "Hapus" on review', () => {
     fireEvent.click(btn)
 
     await waitFor(() => expect(screen.queryByTestId('order-item-p112i')).toBeNull())
-    expect(screen.getByTestId('item-removal-status')).toHaveTextContent('Dihapus: Gayo Wine Natural')
+    expect(screen.getByTestId('item-removal-status')).toHaveTextContent(
+      'Dihapus: Gayo Wine Natural — 1 item tersisa'
+    )
     // Activated element unmounted — focus must land on a stable, NAMED node,
     // not <body> (WCAG 2.4.3), and the live region must sit OUTSIDE the
     // focused card so focus-reading and the polite update never race.
@@ -398,6 +406,15 @@ describe('#112 per-line "Hapus" on review', () => {
     expect(document.activeElement).toBe(card)
     expect(card).toHaveAccessibleName('Item Pesanan')
     expect(card.contains(screen.getByTestId('item-removal-status'))).toBe(false)
+
+    // Same productName, different line: the count suffix guarantees the second
+    // removal is a text mutation — aria-live never re-announces identical text.
+    fireEvent.click(screen.getByTestId('remove-item-p112h'))
+    await waitFor(() =>
+      expect(screen.getByTestId('item-removal-status')).toHaveTextContent(
+        'Dihapus: Gayo Wine Natural — 0 item tersisa'
+      )
+    )
   })
 
   it('mints unique, uuid-shaped tokens even without crypto.randomUUID (insecure-context fallback)', async () => {
@@ -425,7 +442,9 @@ describe('#112 per-line "Hapus" on review', () => {
     const courier = await screen.findByTestId('courier-option-jne')
     fireEvent.click(courier)
     await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('confirm-order-button'))
+    })
     await waitFor(() => expect(screen.getByTestId('order-error')).toHaveTextContent('Gagal (probe)'))
 
     fireEvent.click(screen.getByTestId('remove-item-p112k'))
@@ -434,7 +453,9 @@ describe('#112 per-line "Hapus" on review', () => {
     const courier2 = await screen.findByTestId('courier-option-jne')
     fireEvent.click(courier2)
     await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('confirm-order-button'))
+    })
     await waitFor(() => expect(mockCreateOrder).toHaveBeenCalledTimes(2))
 
     const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -458,7 +479,9 @@ describe('#112 per-line "Hapus" on review', () => {
     const courier = await screen.findByTestId('courier-option-jne')
     fireEvent.click(courier)
     await waitFor(() => expect(screen.getByTestId('confirm-order-button')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('confirm-order-button'))
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('confirm-order-button'))
+    })
 
     await waitFor(() => expect(mockCreateOrder).toHaveBeenCalledTimes(1))
     // `in` semantics: catches a payload that re-added the key with undefined.

@@ -266,7 +266,15 @@ export default function OrderReviewPage() {
     setCartToken(mintCartToken())
     // The failure this order attempt reported referred to the OLD cart shape.
     setError(null)
-    setRemovalNotice(`Dihapus: ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''}`)
+    // The remaining-count suffix makes every announcement a text MUTATION —
+    // aria-live ignores same-string updates, and two same-named lines would
+    // otherwise announce only the first removal.
+    const remainingCount = cart.filter(
+      (i) => lineIdOf(i.productId, i.variantId ?? null) !== lineId
+    ).length
+    setRemovalNotice(
+      `Dihapus: ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''} — ${remainingCount} item tersisa`
+    )
     itemsCardRef.current?.focus()
   }
 
@@ -423,11 +431,16 @@ export default function OrderReviewPage() {
             <p className="text-brand-parchment text-xs uppercase tracking-wider">Item Pesanan</p>
           </div>
           <div className="divide-y divide-[rgba(245,235,201,0.1)]">
-            {cart.map((item) => (
+            {cart.map((item) => {
+              // One spine expression (lineIdOf) for key + both testids, shared
+              // with the handler, the storage helper and CatalogView's
+              // qty-input- ids — catalog<->review testid agreement cannot drift.
+              const lineId = lineIdOf(item.productId, item.variantId ?? null)
+              return (
               <div
-                key={`${item.productId}:${item.variantId ?? ''}`}
+                key={lineId}
                 className="px-5 py-4 flex items-center justify-between gap-4"
-                data-testid={`order-item-${item.variantId ?? item.productId}`}
+                data-testid={`order-item-${lineId}`}
               >
                 <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                   <p className="text-brand-crema text-sm font-medium truncate">
@@ -448,7 +461,7 @@ export default function OrderReviewPage() {
                   onClick={() => handleRemoveItem(item)}
                   disabled={submitting}
                   aria-label={`Hapus ${item.productName}${item.variantLabel ? ` ${item.variantLabel}` : ''} dari pesanan`}
-                  data-testid={`remove-item-${item.variantId ?? item.productId}`}
+                  data-testid={`remove-item-${lineId}`}
                   className="text-brand-parchment text-sm underline underline-offset-4
                     hover:text-red-300 transition-colors whitespace-nowrap disabled:opacity-50
                     inline-flex items-center justify-center min-h-[24px] min-w-[24px] px-1"
@@ -456,7 +469,8 @@ export default function OrderReviewPage() {
                   Hapus
                 </button>
               </div>
-            ))}
+              )
+            })}
           </div>
           <div className="px-5 py-4 border-t border-[rgba(245,235,201,0.25)] flex items-center justify-between">
             <p className="text-brand-parchment text-sm font-medium">Subtotal</p>
